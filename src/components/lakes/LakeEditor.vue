@@ -21,6 +21,7 @@ const form = reactive({
   name: props.lake?.name ?? '',
   nearest_town: props.lake?.nearest_town ?? '',
   county: props.lake?.county ?? '',
+  downum: props.lake?.downum ?? '',
   state: props.lake?.state ?? DEFAULT_STATE,
   latitude: props.lake?.latitude ?? '',
   longitude: props.lake?.longitude ?? '',
@@ -69,6 +70,10 @@ async function submit() {
           <option v-for="state in US_STATES" :key="state" :value="state">{{ state }}</option>
         </AppSelect></label
       >
+      <label class="field">DNR number
+        <input v-model.trim="form.downum" name="downum" inputmode="numeric" pattern="[0-9]{8}"
+          maxlength="8" placeholder="8 digits (optional)" :disabled="busy" />
+      </label>
       <CoordinatePicker
         :latitude="form.latitude"
         :longitude="form.longitude"

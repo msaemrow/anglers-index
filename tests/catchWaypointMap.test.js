@@ -55,8 +55,8 @@ test('shared waypoint filters update map points and export criteria without refe
       assert.equal(id, undefined)
       return catches
     },
-    () => null,
-    async () => [],
+    (lake) => lake?.latitude == null ? null : [lake.longitude, lake.latitude],
+    async () => [{ id: 2, name: 'Lake', latitude: 47, longitude: -95 }, { id: 5, name: 'No coordinates' }],
     filterMapCatches,
     {},
     {},
@@ -72,7 +72,10 @@ test('shared waypoint filters update map points and export criteria without refe
     return state
   }
   component.render = () => null
-  const app = renderer.createApp(component, { token: 'session', username: 'angler' })
+  const app = renderer.createApp(component, { token: 'session', username: 'angler', waypoints: [
+    { id: 1, name: 'Reef', notes: 'Deep water' },
+    { id: 2, name: 'Ramp', notes: 'North' },
+  ] })
   app.mount({})
   t.after(() => app.unmount())
   await new Promise((resolve) => setImmediate(resolve))
@@ -93,6 +96,24 @@ test('shared waypoint filters update map points and export criteria without refe
   })
   assert.equal(state.selected.value, null)
   assert.equal(calls, 1)
+  assert.deepEqual(state.lakeFocus.value, [-95, 47])
+  state.lakeId.value = '5'
+  await nextTick()
+  assert.equal(state.lakeFocus.value, null)
+  assert.equal(state.selectedLake.value.name, 'No coordinates')
+  state.lakeId.value = '2'
+  state.pointType.value = 'waypoints'
+  state.waypointSearch.value = 'deep'
+  await nextTick()
+  assert.equal(state.shownCatches.value.length, 0)
+  assert.deepEqual(state.shownWaypoints.value.map((point) => point.id), [1])
+  state.pointType.value = 'catches'
+  await nextTick()
+  assert.equal(state.shownWaypoints.value.length, 0)
+  state.resetFilters()
+  await nextTick()
+  assert.equal(state.shownWaypoints.value.length, 2)
+  state.to.value = '2026-11-01'
   state.from.value = '2026-11-02'
   await nextTick()
   assert.equal(state.invalidRange.value, true)

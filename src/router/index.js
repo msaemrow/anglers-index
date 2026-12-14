@@ -79,8 +79,8 @@ const router = createRouter({
       component: () => import('@/views/FishModeView.vue'),
     },
     { path: '/species/all', name: 'species', component: () => import('@/views/SpeciesView.vue') },
-    { path: '/lakes/all', name: 'lakes', component: () => import('@/views/LakesView.vue') },
-    { path: '/lakes/:id(\\d+)', name: 'lake', component: () => import('@/views/LakeView.vue') },
+    { path: '/lakes/all', name: 'lakes', meta: { requiresAuth: true }, component: () => import('@/views/LakesView.vue') },
+    { path: '/lakes/:id(\\d+)', name: 'lake', meta: { requiresAuth: true }, component: () => import('@/views/LakeView.vue') },
     {
       path: '/:username/tackle-box',
       name: 'tackle-box',

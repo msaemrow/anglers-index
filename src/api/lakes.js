@@ -1,14 +1,14 @@
 import { ApiError, request } from './client.js'
 
-export async function getLakes(signal) {
-  const data = await request('/lakes', { signal })
+export async function getLakes(token, signal) {
+  const data = await request('/lakes', { token, signal })
   if (!Array.isArray(data) || data.some((lake) => !lake?.id))
     throw new ApiError('The API returned an unexpected lake list.', 200)
   return data
 }
 
-export async function getLake(id, signal) {
-  const data = await request(`/lakes/${encodeURIComponent(id)}`, { signal })
+export async function getLake(id, token, signal) {
+  const data = await request(`/lakes/${encodeURIComponent(id)}`, { token, signal })
   if (!data.id || String(data.id) !== String(id))
     throw new ApiError('The API returned an unexpected lake.', 200)
   return data
@@ -50,6 +50,12 @@ export async function saveLake(fields, token, id, signal) {
     body.state.length > 20
   )
     throw new ApiError('One or more lake fields are too long.', 400)
+  if (Object.hasOwn(fields, 'downum')) {
+    const downum = String(fields.downum ?? '').trim()
+    if (downum && !/^\d{8}$/.test(downum))
+      throw new ApiError('DNR number must contain exactly eight digits.', 400)
+    body.downum = downum || null
+  }
   const hasCoordinates = ['latitude', 'longitude'].some(
     (field) => String(fields[field] ?? '').trim() !== '',
   )

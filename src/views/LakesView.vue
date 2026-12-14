@@ -72,7 +72,7 @@ watch(
     loading.value = true
     error.value = ''
     try {
-      const data = await getLakes(controller.signal)
+      const data = await getLakes(token.value, controller.signal)
       if (!controller.signal.aborted) lakes.value = data
     } catch (failure) {
       if (!controller.signal.aborted) error.value = failure.message

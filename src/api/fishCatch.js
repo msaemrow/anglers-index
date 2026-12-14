@@ -33,8 +33,8 @@ export async function getFishCatches(userId, token, signal, date) {
   }
 }
 
-export async function getCatchSpecies(signal) {
-  const data = await request('/species', { signal })
+export async function getCatchSpecies(token, signal) {
+  const data = await request('/species', { token, signal })
   if (!Array.isArray(data) || data.some((item) => !item?.id))
     throw new ApiError('The API returned an unexpected species list.', 200)
   return data

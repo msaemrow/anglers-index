@@ -35,7 +35,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    choices.value = await getLakes(controller.signal)
+    choices.value = await getLakes(props.token, controller.signal)
   } catch (failure) {
     if (!controller.signal.aborted) error.value = failure.message
   } finally {

@@ -13,7 +13,9 @@ const props = defineProps({
   lake: { type: Object, default: null },
   token: { type: String, required: true },
   username: { type: String, required: true },
+  waypoints: { type: Array, default: () => [] },
 })
+const emit = defineEmits(['edit-waypoint'])
 const catches = ref([])
 const lakes = ref([])
 const lakeId = ref('')
@@ -23,12 +25,17 @@ const attempt = ref(0)
 const species = ref('')
 const from = ref('')
 const to = ref('')
+const pointType = ref('all')
+const waypointSearch = ref('')
 const activeFilterCount = computed(
-  () => [lakeId.value, species.value, from.value, to.value].filter(Boolean).length,
+  () => [lakeId.value, species.value, from.value, to.value, pointType.value !== 'all', waypointSearch.value.trim()].filter(Boolean).length,
 )
 const selected = ref(null)
+const selectedWaypoints = ref([])
 const shown = ref(10)
 const reference = computed(() => (props.lake ? lakeCoordinates(props.lake) : null))
+const selectedLake = computed(() => lakes.value.find((item) => String(item.id) === String(lakeId.value)))
+const lakeFocus = computed(() => selectedLake.value ? lakeCoordinates(selectedLake.value) : null)
 const invalidRange = computed(() => !!from.value && !!to.value && from.value > to.value)
 const speciesOptions = computed(() =>
   [...new Map(catches.value.map((fish) => [fish.species_id, fish.species_name])).entries()].sort(
@@ -51,9 +58,15 @@ const filtered = computed(() =>
         to: to.value,
       }),
 )
+const shownCatches = computed(() => pointType.value === 'waypoints' ? [] : filtered.value)
+const shownWaypoints = computed(() => {
+  if (pointType.value === 'catches') return []
+  const query = waypointSearch.value.trim().toLocaleLowerCase()
+  return props.waypoints.filter((point) => !query || `${point.name} ${point.notes}`.toLocaleLowerCase().includes(query))
+})
 const details = computed(() => {
   const ids = selected.value === null ? null : new Set(selected.value)
-  return filtered.value
+  return shownCatches.value
     .filter((fish) => !ids || ids.has(fish.id))
     .slice()
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id - a.id)
@@ -78,8 +91,9 @@ const columns = [
   { key: 'measurement', label: 'Length / weight' },
   { key: 'lure', label: 'Lure' },
 ]
-watch([species, lakeId, from, to], () => {
+watch([species, lakeId, from, to, pointType, waypointSearch], () => {
   selected.value = null
+  selectedWaypoints.value = []
   shown.value = 10
 })
 function showAll() {
@@ -92,6 +106,8 @@ function select(ids) {
 }
 function resetFilters() {
   species.value = lakeId.value = from.value = to.value = ''
+  pointType.value = 'all'
+  waypointSearch.value = ''
   selected.value = null
   shown.value = 10
 }
@@ -107,7 +123,7 @@ watch(
     try {
       const [data, lakeChoices] = await Promise.all([
         getLakeCatchLocations(id, token, controller.signal),
-        props.lake ? Promise.resolve([]) : getLakes(controller.signal),
+        props.lake ? Promise.resolve([]) : getLakes(props.token, controller.signal),
       ])
       if (!controller.signal.aborted) {
         catches.value = data
@@ -127,7 +143,8 @@ watch(
   <slot
     name="header"
     :filters="exportFilters"
-    :disabled="loading || !!error || !filtered.length || invalidRange"
+    :disabled="loading || !!error || !shownCatches.length || invalidRange"
+    :shown-waypoints="shownWaypoints"
   />
   <p v-if="loading" role="status" class="hint">Loading your catch locations…</p>
   <div v-if="error" role="alert">
@@ -136,6 +153,10 @@ watch(
   </div>
   <CollapsibleFilters :active-count="activeFilterCount" :class="{ 'lake-map-filters': lake }">
     <div class="filters">
+      <label v-if="!lake">Point type<AppSelect v-model="pointType">
+        <option value="all">All points</option><option value="catches">Catch locations</option><option value="waypoints">Saved waypoints</option>
+      </AppSelect></label>
+      <label v-if="!lake">Search saved waypoints<input v-model="waypointSearch" type="search" placeholder="Name or notes" /></label>
       <label v-if="!lake"
         >Lake<AppSelect v-model="lakeId">
           <option value="">All lakes</option>
@@ -160,21 +181,55 @@ watch(
   <p v-if="invalidRange" class="error-message" role="status">
     Choose an end date on or after the start date.
   </p>
+  <p v-if="!lake && lakeId && selectedLake && !lakeFocus" class="hint" role="status">
+    This lake has no saved coordinates, so the map can’t center on it.
+  </p>
   <LocationMap
     :large="!lake"
+    :show-point-details="!lake"
     :reference="reference"
-    :points="filtered"
+    :focus="lakeFocus"
+    :points="shownCatches"
+    :waypoints="shownWaypoints"
     :label="lake ? `${lake.name} map with your private catch locations` : `Your private waypoints`"
     :reference-label="lake ? `${lake.name} approximate lake location` : ``"
     @select="select"
+    @select-waypoints="selectedWaypoints = $event"
+    @edit-waypoint="emit('edit-waypoint', $event)"
   />
+  <p v-if="!lake" class="hint">
+    <span class="legend-catch">●</span> Catch locations · <span class="legend-waypoint">●</span> Saved waypoints.
+    Lake, species, and date filters apply only to catches; search applies only to saved waypoints.
+    Hover over a catch point to preview it, or select it to see details below. On mobile, tap a point.
+    Numbered points group nearby catches; select one to zoom in.
+  </p>
+  <section v-if="selectedWaypoints.length" aria-label="Selected saved waypoints" class="map-details">
+    <h3>Saved waypoints at this location</h3>
+    <ul>
+      <li v-for="point in shownWaypoints.filter((item) => selectedWaypoints.includes(item.id))" :key="point.id">
+        <strong>{{ point.name }}</strong><span v-if="point.notes"> — {{ point.notes }}</span>
+        <span> ({{ point.latitude }}, {{ point.longitude }})</span>
+        <AppButton variant="link" @click="emit('edit-waypoint', point)">Edit</AppButton>
+      </li>
+    </ul>
+  </section>
+  <details v-if="shownWaypoints.length" class="map-details">
+    <summary>Saved waypoints shown ({{ shownWaypoints.length }})</summary>
+    <ul>
+      <li v-for="point in shownWaypoints" :key="point.id">
+        <strong>{{ point.name }}</strong><span v-if="point.notes"> — {{ point.notes }}</span>
+        <span> ({{ point.latitude }}, {{ point.longitude }})</span>
+        <AppButton variant="link" @click="emit('edit-waypoint', point)">Edit</AppButton>
+      </li>
+    </ul>
+  </details>
   <p v-if="lake" class="hint">
     Orange dots are your private catches. Numbered dots group nearby catches; tap or click to see
     their details below and zoom in.
     <template v-if="lake">The blue pin is the lake’s approximate reference point.</template>
   </p>
   <p v-if="!loading && !error" class="hint" role="status">
-    {{ filtered.length }} of {{ catches.length }} waypoints shown.
+    {{ shownCatches.length }} of {{ catches.length }} catch locations shown<span v-if="!lake"> · {{ shownWaypoints.length }} of {{ waypoints.length }} saved waypoints shown</span>.
   </p>
   <p v-if="lake && !loading && !error && !catches.length" class="hint">
     You haven’t saved any catch locations{{ lake ? ' for this lake' : '' }} yet.
@@ -218,6 +273,8 @@ watch(
 </template>
 
 <style scoped>
+.legend-catch { color: #b75d19; }
+.legend-waypoint { color: #1765aa; }
 .hint {
   color: var(--muted);
   font-size: 13px;

@@ -129,9 +129,9 @@ watch(
     if (!currentToken || !user.value) return
     loading.value = true
     const results = await Promise.allSettled([
-      getCatchSpecies(controller.signal),
-      getLakes(controller.signal),
-      getLures(controller.signal),
+      getCatchSpecies(currentToken, controller.signal),
+      getLakes(token.value, controller.signal),
+      getLures(currentToken, controller.signal),
       getTackleBox(user.value.user_id, currentToken, controller.signal),
     ])
     if (controller.signal.aborted) return

@@ -37,9 +37,9 @@ async function loadChoices() {
   loadError.value = ''
   try {
     const choices = await Promise.all([
-      getCatchSpecies(controller.signal),
-      getLakes(controller.signal),
-      getLures(controller.signal),
+      getCatchSpecies(props.token, controller.signal),
+      getLakes(props.token, controller.signal),
+      getLures(props.token, controller.signal),
     ])
     if (!controller.signal.aborted)
       [species.value, lakes.value, lures.value] = choices.map((items) =>

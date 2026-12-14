@@ -8,13 +8,14 @@ test('loads lakes with cancellation and accepts an empty directory', async (t) =
   const mock = mockApi(t, async (url, options) => {
     assert.equal(url, '/api/lakes')
     assert.equal(options.signal, signal)
+    assert.equal(options.headers.Authorization, 'Bearer session')
     return new Response('[{"id":1,"name":"Test Lake"}]')
   })
-  assert.equal((await getLakes(signal))[0].name, 'Test Lake')
+  assert.equal((await getLakes('session', signal))[0].name, 'Test Lake')
   mock.mock.mockImplementation(async () => new Response('[]'))
-  assert.deepEqual(await getLakes(), [])
+  assert.deepEqual(await getLakes('session'), [])
   mock.mock.mockImplementation(async () => new Response('{"error":"Unexpected"}'))
-  await assert.rejects(getLakes(), /unexpected lake list/)
+  await assert.rejects(getLakes('session'), /unexpected lake list/)
 })
 
 test('loads an individual lake and distinguishes missing, failed, and malformed responses', async (t) => {
@@ -22,15 +23,15 @@ test('loads an individual lake and distinguishes missing, failed, and malformed 
     assert.equal(url, '/api/lakes/7')
     return new Response('{"id":7,"name":"Test Lake"}')
   })
-  assert.equal((await getLake('7')).id, 7)
+  assert.equal((await getLake('7', 'session')).id, 7)
   for (const status of [404, 500]) {
     mock.mock.mockImplementation(
       async () => new Response('{"error":"Lake unavailable"}', { status }),
     )
-    await assert.rejects(getLake(7), (error) => error.status === status)
+    await assert.rejects(getLake(7, 'session'), (error) => error.status === status)
   }
   mock.mock.mockImplementation(async () => new Response('{"id":8}'))
-  await assert.rejects(getLake(7), /unexpected lake/)
+  await assert.rejects(getLake(7, 'session'), /unexpected lake/)
 })
 
 test('validates coordinates without turning missing values into zero', () => {

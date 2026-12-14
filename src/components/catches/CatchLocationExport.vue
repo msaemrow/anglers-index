@@ -66,7 +66,7 @@ async function download() {
       </label>
     </details>
     <AppButton type="submit" :disabled="busy || disabled || invalidRange">{{
-      busy ? 'Preparing export…' : 'Download GPX'
+      busy ? 'Preparing export…' : 'Export catches GPX'
     }}</AppButton>
     <p v-if="error" class="error-message" role="alert">{{ error }}</p>
     <p v-if="notice" class="hint" role="status">{{ notice }}</p>

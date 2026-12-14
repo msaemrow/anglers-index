@@ -44,6 +44,7 @@ const details = computed(() => [
   { label: 'Nearest town', value: lake.value?.nearest_town || 'Not recorded' },
   { label: 'County', value: lake.value?.county || 'Not recorded' },
   { label: 'State', value: lake.value?.state || 'Not recorded' },
+  ...(user.value?.is_admin ? [{ label: 'DNR number', value: lake.value?.downum || 'Not recorded' }] : []),
   {
     label: 'Latitude',
     value: coordinates.value ? coordinates.value[1].toFixed(5) : 'Not recorded',
@@ -70,7 +71,7 @@ watch(
     error.value = ''
     missing.value = false
     try {
-      const data = await getLake(id, controller.signal)
+      const data = await getLake(id, token.value, controller.signal)
       if (!controller.signal.aborted) lake.value = data
     } catch (failure) {
       if (controller.signal.aborted) return

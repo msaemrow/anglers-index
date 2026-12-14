@@ -32,8 +32,14 @@ const renderer = createRenderer({
   nextSibling: () => null,
 })
 const fish = (id) => ({ id, latitude: 42.123456, longitude: -93.123456 })
-async function mount(t, points = [fish(17), fish(18)]) {
+async function mount(t, points = [fish(17), fish(18)], waypoints = []) {
   let instance
+  let popup
+  const fakeDocument = {
+    createElement(tag) {
+      return { tag, children: [], attributes: {}, handlers: {}, appendChild(child) { this.children.push(child) }, append(...children) { this.children.push(...children) }, setAttribute(key, value) { this.attributes[key] = value }, addEventListener(event, handler) { this.handlers[event] = handler } }
+    },
+  }
   class Map {
     constructor() {
       instance = this
@@ -44,8 +50,10 @@ async function mount(t, points = [fish(17), fish(18)]) {
     }
     addControl() {}
     on(event, layer, handler) {
-      this.events[typeof layer === 'function' ? event : `${event}:${layer}`] =
-        typeof layer === 'function' ? layer : handler
+      const key = typeof layer === 'function' ? event : `${event}:${layer}`
+      const listener = typeof layer === 'function' ? layer : handler
+      const previous = this.events[key]
+      this.events[key] = previous ? (...args) => { previous(...args); listener(...args) } : listener
     }
     addSource(id, options) {
       this.sources[id] = {
@@ -73,7 +81,7 @@ async function mount(t, points = [fish(17), fish(18)]) {
     fitBounds(bounds) {
       this.bounds = bounds
     }
-    jumpTo() {}
+    jumpTo(options) { this.camera = options }
     easeTo(options) {
       this.camera = options
     }
@@ -82,7 +90,13 @@ async function mount(t, points = [fish(17), fish(18)]) {
       this.removed = true
     }
   }
-  const mapbox = { Map, NavigationControl: class {} }
+  const mapbox = { Map, NavigationControl: class {}, Popup: class {
+    constructor() { popup = this }
+    setLngLat() { return this }
+    setDOMContent(content) { this.content = content; return this }
+    addTo() { return this }
+    remove() { this.removed = true }
+  } }
   const Observer = class {
     observe() {}
     disconnect() {}
@@ -99,6 +113,7 @@ async function mount(t, points = [fish(17), fish(18)]) {
     'AppButton',
     'mapboxModule',
     'ResizeObserver',
+    'document',
     source,
   )(
     computed,
@@ -112,6 +127,7 @@ async function mount(t, points = [fish(17), fish(18)]) {
     {},
     mapbox,
     Observer,
+    fakeDocument,
   )
   let state
   const setup = component.setup
@@ -121,7 +137,8 @@ async function mount(t, points = [fish(17), fish(18)]) {
   }
   component.render = () => null
   const selections = []
-  const app = renderer.createApp(component, { points, onSelect: (ids) => selections.push(ids) })
+  const edits = []
+  const app = renderer.createApp(component, { points, waypoints, onSelect: (ids) => selections.push(ids), onEditWaypoint: (point) => edits.push(point) })
   const vm = app.mount({})
   let mounted = true
   const unmount = () => {
@@ -135,8 +152,38 @@ async function mount(t, points = [fish(17), fish(18)]) {
   await nextTick()
   await nextTick()
   instance.events.load()
-  return { instance, state, props: vm.$.props, selections, unmount }
+  return { instance, state, props: vm.$.props, selections, edits, getPopup: () => popup, unmount }
 }
+
+test('popup edit buttons select the correct waypoint when locations overlap', async (t) => {
+  const points = [
+    { id: 1, name: 'Reef', notes: 'Deep', latitude: 42, longitude: -93 },
+    { id: 2, name: 'Ramp', notes: '', latitude: 42, longitude: -93 },
+  ]
+  const { instance, edits, getPopup } = await mount(t, [], points)
+  instance.events['click:saved-waypoints']({ features: [{ properties: { waypoint_id: 1 } }] })
+  const content = getPopup().content
+  assert.equal(content.children[0].children[0].textContent, '2 saved waypoints')
+  const edit = content.children[2].children[1]
+  assert.equal(edit.attributes['aria-label'], 'Edit Ramp')
+  edit.handlers.click()
+  assert.equal(edits[0], points[1])
+  assert.equal(getPopup().removed, true)
+})
+
+test('selected lake centers the map even with distant saved waypoints and remains centered as points change', async (t) => {
+  const { instance, props } = await mount(t, [], [{ id: 1, name: 'Distant', latitude: 42, longitude: -93 }])
+  props.focus = [-95, 47]
+  await nextTick()
+  assert.deepEqual(instance.camera, { center: [-95, 47], zoom: 12 })
+  instance.camera = { center: [-95.1, 47.1], zoom: 14 }
+  props.points = [fish(99)]
+  await nextTick()
+  assert.equal(instance.camera.zoom, 14)
+  props.focus = [-96, 48]
+  await nextTick()
+  assert.deepEqual(instance.camera, { center: [-96, 48], zoom: 12 })
+})
 
 test('map layers cluster catches and select all coincident catches using IDs, not rounded tile geometry', async (t) => {
   const { instance, selections } = await mount(t)

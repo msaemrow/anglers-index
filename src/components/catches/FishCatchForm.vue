@@ -175,9 +175,9 @@ watch(
       return
     }
     const results = await Promise.allSettled([
-      getCatchSpecies(current.signal),
-      getLakes(current.signal),
-      getLures(current.signal),
+      getCatchSpecies(props.token, current.signal),
+      getLakes(props.token, current.signal),
+      getLures(props.token, current.signal),
       getTackleBox(props.user.user_id, props.token, current.signal),
     ])
     if (current.signal.aborted) return

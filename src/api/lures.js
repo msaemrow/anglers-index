@@ -5,14 +5,14 @@ function validateLure(data, id) {
     throw new ApiError('The API returned an unexpected lure.', 200)
   return data
 }
-export async function getLures(signal) {
-  const data = await request('/lures?lures_only=Y', { signal })
+export async function getLures(token, signal) {
+  const data = await request('/lures?lures_only=Y', { token, signal })
   if (!Array.isArray(data) || data.some((lure) => !lure?.id))
     throw new ApiError('The API returned an unexpected lure list.', 200)
   return data
 }
-export async function getLure(id, signal) {
-  return validateLure(await request(`/lures/${encodeURIComponent(id)}`, { signal }), id)
+export async function getLure(id, token, signal) {
+  return validateLure(await request(`/lures/${encodeURIComponent(id)}`, { token, signal }), id)
 }
 export async function saveLure(fields, token, id, signal) {
   const body = Object.fromEntries(

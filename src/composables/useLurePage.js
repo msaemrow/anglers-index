@@ -39,8 +39,8 @@ export function useLurePage(id = ref(null)) {
       loading.value = true
       const [catalog, tackle] = await Promise.allSettled([
         lureId
-          ? getLure(lureId, controller.signal).then((lure) => [lure])
-          : getLures(controller.signal),
+          ? getLure(lureId, currentToken, controller.signal).then((lure) => [lure])
+          : getLures(currentToken, controller.signal),
         getTackleIds(user.value.user_id, currentToken, controller.signal),
       ])
       if (controller.signal.aborted) return
