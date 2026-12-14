@@ -12,6 +12,7 @@ import { ArrowLeft, Download, MapPin, Clock, Pencil } from '@lucide/vue'
 import AppNavbar from '@/components/AppNavbar.vue'
 import SignInPanel from '@/components/SignInPanel.vue'
 import ContentPanel from '@/components/ui/ContentPanel.vue'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import DetailList from '@/components/ui/DetailList.vue'
 import FishCatchEditor from '@/components/catches/FishCatchEditor.vue'
@@ -46,12 +47,21 @@ const attempt = ref(0)
 const photoFile = ref(null)
 const photoBusy = ref(false)
 const photoError = ref('')
+const confirmPhotoRemoval = ref(false)
 const photoVersion = ref(0)
 const canEditPhoto = computed(
   () =>
     fish.value &&
     (String(fish.value.user_id) === String(user.value?.user_id) || user.value?.is_admin),
 )
+function requestPhotoRemoval() {
+  if (photoBusy.value || !canEditPhoto.value) return
+  photoError.value = ''
+  confirmPhotoRemoval.value = true
+}
+function cancelPhotoRemoval() {
+  if (!photoBusy.value) confirmPhotoRemoval.value = false
+}
 let photoController
 onBeforeUnmount(() => photoController?.abort())
 async function updatePhoto(remove = false) {
@@ -68,6 +78,7 @@ async function updatePhoto(remove = false) {
     fish.value = { ...fish.value, ...saved }
     photoFile.value = null
     photoVersion.value++
+    if (remove) confirmPhotoRemoval.value = false
     resetCertificate()
   } catch (failure) {
     if (!controller.signal.aborted) photoError.value = failure.message
@@ -200,6 +211,7 @@ watch(
     photoBusy.value = false
     photoFile.value = null
     photoError.value = ''
+    confirmPhotoRemoval.value = false
     loading.value = false
     if (!currentToken) return
     const controller = new AbortController()
@@ -354,17 +366,28 @@ function handleSignOut() {
               v-if="fish.fish_image && !fish.fish_image.includes('stock-fish.jpg')"
               variant="secondary"
               :disabled="photoBusy"
-              @click="updatePhoto(true)"
+              @click="requestPhotoRemoval"
               >Remove photo</AppButton
             >
           </div>
-          <p v-if="photoError" role="alert" class="error-message">{{ photoError }}</p>
+          <p v-if="photoError && !confirmPhotoRemoval" role="alert" class="error-message">{{ photoError }}</p>
         </ContentPanel>
         <ContentPanel v-if="String(fish.user_id) === String(user.user_id)" title="Catch Location">
           <CatchLocationEditor :catch-id="fish.id" :token="token" :lake="fish.lake" />
         </ContentPanel>
       </div>
     </template>
+    <ConfirmDialog
+      v-if="confirmPhotoRemoval && canEditPhoto"
+      title="Remove photo?"
+      message="Remove this catch photo? This cannot be undone and may affect Master Angler eligibility."
+      confirm-label="Remove photo"
+      busy-label="Removing…"
+      :busy="photoBusy"
+      :error="photoError"
+      @confirm="updatePhoto(true)"
+      @cancel="cancelPhotoRemoval"
+    />
     <FishCatchEditor
       v-if="editing && canEditPhoto"
       :key="fish.id"

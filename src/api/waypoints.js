@@ -1,14 +1,14 @@
 import { request, ApiError } from './client.js'
 
 export function saveWaypoint(point, token, signal) {
-  const { id, name, notes, latitude, longitude } = point
+  const { id, name, notes, latitude, longitude, catch_id, replace_existing } = point
   return request(id ? `/waypoints/${encodeURIComponent(id)}` : '/waypoints', {
-    method: id ? 'PATCH' : 'POST', body: { name, notes, latitude, longitude }, token, signal,
+    method: id ? 'PATCH' : 'POST', body: { name, notes, latitude, longitude, ...(id && catch_id != null ? { catch_id, ...(replace_existing ? { replace_existing: true } : {}) } : {}) }, token, signal,
   })
 }
 
-export function deleteWaypoint(id, token, signal) {
-  return request(`/waypoints/${encodeURIComponent(id)}`, { method: 'DELETE', token, signal })
+export function deleteWaypoint(id, token, signal, confirmLinked = false) {
+  return request(`/waypoints/${encodeURIComponent(id)}${confirmLinked ? '?confirm=true' : ''}`,  { method: 'DELETE', token, signal })
 }
 
 export async function importWaypoints(waypoints, token, signal) {

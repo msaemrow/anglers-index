@@ -169,3 +169,14 @@ test('malformed successful reads cannot turn an existing location into an empty 
   )
   await assert.rejects(getCatchLocation(17, 'session'), /unexpected catch location/)
 })
+
+test('links a catch to an owned waypoint using the authenticated location endpoint', async (t) => {
+  const { linkCatchWaypoint } = await import('../src/api/catchLocations.js')
+  mockApi(t, async (url, options) => {
+    assert.equal(url, '/api/fishcatch/17/location')
+    assert.equal(options.headers.Authorization, 'Bearer session')
+    assert.deepEqual(JSON.parse(options.body), { waypoint_id: 12 })
+    return Response.json({ location: { ...location, waypoint_id: 12 } })
+  })
+  assert.equal((await linkCatchWaypoint(17, 12, 'session')).waypoint_id, 12)
+})

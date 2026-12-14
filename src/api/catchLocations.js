@@ -27,6 +27,13 @@ export async function saveCatchLocation(id, location, token, signal) {
   return locationResponse(data)
 }
 
+export async function linkCatchWaypoint(id, waypointId, token, signal, replaceExisting = false) {
+  const data = await request(`/fishcatch/${encodeURIComponent(id)}/location`, {
+    method: 'PUT', body: { waypoint_id: waypointId, ...(replaceExisting ? { replace_existing: true } : {}) }, token, signal,
+  })
+  return locationResponse(data)
+}
+
 function preferenceResponse(data) {
   if (typeof data.capture_catch_location !== 'boolean')
     throw new ApiError('The API returned an unexpected location preference.', 200)

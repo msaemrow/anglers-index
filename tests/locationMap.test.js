@@ -36,6 +36,9 @@ async function mount(t, points = [fish(17), fish(18)], waypoints = []) {
   let instance
   let popup
   const fakeDocument = {
+    handlers: {},
+    addEventListener(event, handler) { this.handlers[event] = handler },
+    removeEventListener(event) { delete this.handlers[event] },
     createElement(tag) {
       return { tag, children: [], attributes: {}, handlers: {}, appendChild(child) { this.children.push(child) }, append(...children) { this.children.push(...children) }, setAttribute(key, value) { this.attributes[key] = value }, addEventListener(event, handler) { this.handlers[event] = handler } }
     },
@@ -96,6 +99,7 @@ async function mount(t, points = [fish(17), fish(18)], waypoints = []) {
     setDOMContent(content) { this.content = content; return this }
     addTo() { return this }
     remove() { this.removed = true }
+    getElement() { return { contains: target => target === this.content } }
   } }
   const Observer = class {
     observe() {}
@@ -138,7 +142,9 @@ async function mount(t, points = [fish(17), fish(18)], waypoints = []) {
   component.render = () => null
   const selections = []
   const edits = []
-  const app = renderer.createApp(component, { points, waypoints, onSelect: (ids) => selections.push(ids), onEditWaypoint: (point) => edits.push(point) })
+  const waypointSelections = []
+  const deletions = []
+  const app = renderer.createApp(component, { points, waypoints, onSelect: (ids) => selections.push(ids), onSelectWaypoints: (ids) => waypointSelections.push(ids), onEditWaypoint: (point) => edits.push(point), onDeleteWaypoint: (point) => deletions.push(point) })
   const vm = app.mount({})
   let mounted = true
   const unmount = () => {
@@ -152,7 +158,7 @@ async function mount(t, points = [fish(17), fish(18)], waypoints = []) {
   await nextTick()
   await nextTick()
   instance.events.load()
-  return { instance, state, props: vm.$.props, selections, edits, getPopup: () => popup, unmount }
+  return { instance, state, props: vm.$.props, selections, edits, deletions, waypointSelections, fakeDocument, getPopup: () => popup, unmount }
 }
 
 test('popup edit buttons select the correct waypoint when locations overlap', async (t) => {
@@ -164,7 +170,7 @@ test('popup edit buttons select the correct waypoint when locations overlap', as
   instance.events['click:saved-waypoints']({ features: [{ properties: { waypoint_id: 1 } }] })
   const content = getPopup().content
   assert.equal(content.children[0].children[0].textContent, '2 saved waypoints')
-  const edit = content.children[2].children[1]
+  const edit = content.children[2].children[1].children[0]
   assert.equal(edit.attributes['aria-label'], 'Edit Ramp')
   edit.handlers.click()
   assert.equal(edits[0], points[1])
@@ -230,3 +236,120 @@ test('unmount removes the map and ignores outstanding cluster responses', async 
   assert.equal(instance.removed, true)
   assert.equal(selections.length, 0)
 })
+
+test('saved waypoint clusters select coincident points and outside taps close their popup', async (t) => {
+  const points = [{ id: 1, name: 'Reef', latitude: 42, longitude: -93 }, { id: 2, name: 'Ramp', latitude: 42, longitude: -93 }];
+  const { instance, waypointSelections, fakeDocument, getPopup, unmount } = await mount(t, [], points);
+  assert.equal(instance.sources.waypoints.cluster, true);
+  assert.ok(instance.layers.some(layer => layer.id === 'waypoint-cluster-count'));
+  instance.events['click:waypoint-clusters']({ features: [{ properties: { cluster_id: 7, point_count: 2 }, geometry: { coordinates: [-93, 42] } }] });
+  instance.sources.waypoints.leaves(null, [{ properties: { waypoint_id: 1 } }, { properties: { waypoint_id: 2 } }]);
+  assert.deepEqual(waypointSelections[0], [1, 2]);
+  assert.ok(getPopup());
+  fakeDocument.handlers.pointerdown({ target: getPopup().content });
+  assert.notEqual(getPopup().removed, true);
+  fakeDocument.handlers.pointerdown({ target: {} });
+  assert.equal(getPopup().removed, true);
+  unmount();
+  assert.equal(fakeDocument.handlers.pointerdown, undefined);
+});
+
+test('linking updates map sources without changing the current viewport', async (t) => {
+  const { instance, props } = await mount(t, [fish(1)], [{ id: 2, name: 'Reef', latitude: 42, longitude: -93 }]);
+  instance.bounds = 'user view';
+  instance.camera = { zoom: 18 };
+  props.preserveViewport = true;
+  props.points = [fish(1), { id: 3, latitude: 42, longitude: -93 }];
+  await nextTick();
+  props.waypoints = [];
+  await nextTick();
+  assert.equal(instance.bounds, 'user view');
+  assert.equal(instance.camera.zoom, 18);
+  assert.notEqual(instance.removed, true);
+  assert.equal(instance.sources.catches.data.features.length, 2);
+  assert.equal(instance.sources.waypoints.data.features.length, 0);
+});
+
+test('linking through the waypoints page keeps the same map and view through separate updates', async (t) => {
+  const { instance, props } = await mount(t, [fish(1)], [{ id: 9, name: 'Reef', notes: '', latitude: 42, longitude: -93 }])
+  props.preserveViewport = true
+  const pageDescriptor = parse(readFileSync(new URL('../src/views/WaypointsView.vue', import.meta.url), 'utf8')).descriptor
+  const pageSource = compileScript(pageDescriptor, { id: 'waypoint-page-test' }).content
+    .replace(/^import .* from .*$/gm, '').replace('export default', 'return')
+  let fetches = 0
+  const component = new Function('ref', 'watch', 'useSession', 'getWaypoints', 'deleteWaypoint', 'AppNavbar', 'CatchLocationExport', 'PageLayout', 'PageHeader', 'SignInPanel', 'CatchWaypointMap', 'WaypointImport', 'WaypointEditor', 'WaypointExport', 'AppButton', 'ConfirmDialog', pageSource)(
+    ref, watch, () => ({ user: ref({ user_id: 7 }), token: ref('session'), signingIn: ref(false), signIn() {}, signOut() {}, sessionError: ref('') }),
+    async () => { fetches++; return [{ id: 9, name: 'Reef', notes: '', latitude: 42, longitude: -93 }] }, async () => {},
+    {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+  )
+  let state
+  const setup = component.setup
+  component.setup = (pageProps, context) => { state = setup(pageProps, context); return state }
+  component.render = () => null
+  const app = renderer.createApp(component)
+  app.mount({})
+  t.after(() => app.unmount())
+  await new Promise(resolve => setImmediate(resolve))
+  state.waypointMap.value = { applyLinkedCatch(fish, location) {
+    props.points = [...props.points, { id: fish.id, latitude: location.latitude, longitude: location.longitude }]
+  } }
+  const stop = watch(state.waypoints, value => {
+    props.waypoints = value.filter(point => !point.linked_catch_id)
+  })
+  t.after(stop)
+  instance.bounds = 'user view'
+  instance.camera = { zoom: 18 }
+  state.waypointLinked({ waypointId: 9, waypointName: 'Reef', catch: { id: 3 }, location: { latitude: 42, longitude: -93, waypoint_id: 9 } })
+  await nextTick()
+  await nextTick()
+  assert.equal(fetches, 1)
+  assert.equal(state.waypointAttempt.value, 0)
+  assert.equal(state.waypoints.value[0].linked_catch_id, 3)
+  assert.equal(instance.bounds, 'user view')
+  assert.equal(instance.camera.zoom, 18)
+  assert.notEqual(instance.removed, true)
+  assert.equal(instance.sources.catches.data.features.length, 2)
+  assert.equal(instance.sources.waypoints.data.features.length, 0)
+})
+
+test('saved link opens a catch popup with the waypoint and catch details without changing the view', async (t) => {
+  const { instance, state, props, getPopup } = await mount(t, [], []);
+  props.showPointDetails = true;
+  props.preserveViewport = true;
+  props.editableWaypoints = [{ id: 9, name: 'Reef', latitude: 42, longitude: -93 }];
+  await nextTick();
+  instance.bounds = 'user view';
+  instance.camera = { zoom: 18 };
+  state.openLinkedCatch({ id: 3, waypoint_id: 9, waypoint_name: 'Reef', species_name: 'Bass', date: '2026-01-02', lure_label: 'Spoon', latitude: 42, longitude: -93 });
+  const content = getPopup().content;
+  assert.equal(content.children[0].textContent, 'Bass');
+  assert.equal(content.children[1].textContent, '2026-01-02 · Spoon');
+  assert.equal(content.children[2].textContent, 'Waypoint: Reef');
+  assert.equal(content.children[4].children[0].attributes['aria-label'], 'Edit Reef');
+  assert.equal(instance.bounds, 'user view');
+  assert.equal(instance.camera.zoom, 18);
+});
+
+test('reopening a waypoint shows its linked catch even when catch markers are filtered out', async (t) => {
+  const point = { id: 9, name: 'Reef', notes: '', linked_catch_id: 3, latitude: 42, longitude: -93 };
+  const { instance, props, getPopup } = await mount(t, [], [point]);
+  props.linkedCatches = [{ id: 3, species_name: 'Bass', date: '2026-01-02', lure_label: 'Spoon' }];
+  await nextTick();
+  instance.events['click:saved-waypoints']({ features: [{ properties: { waypoint_id: 9 } }] });
+  const detail = getPopup().content.children[1].children[0];
+  assert.equal(detail.children[0].textContent, 'Reef');
+  assert.equal(detail.children[1].textContent, 'Catch · Bass · 2026-01-02 · Spoon');
+});
+
+test('reopening a linked catch marker shows waypoint and catch details', async (t) => {
+  const fish = { id: 3, waypoint_id: 9, waypoint_name: 'Reef', species_name: 'Bass', date: '2026-01-02', lure_label: 'Spoon', latitude: 42, longitude: -93 };
+  const { instance, props, getPopup } = await mount(t, [fish]);
+  props.showPointDetails = true;
+  props.editableWaypoints = [{ id: 9, name: 'Reef', linked_catch_id: 3, latitude: 42, longitude: -93 }];
+  await nextTick();
+  instance.events['click:catch-points']({ features: [{ properties: { catch_id: 3 } }] });
+  const content = getPopup().content;
+  assert.equal(content.children[0].textContent, 'Bass');
+  assert.equal(content.children[1].textContent, '2026-01-02 · Spoon');
+  assert.equal(content.children[2].textContent, 'Waypoint: Reef');
+});

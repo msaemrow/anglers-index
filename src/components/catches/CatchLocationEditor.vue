@@ -3,7 +3,10 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import LocationMap from '@/components/maps/LocationMap.vue'
 import CoordinatePicker from '@/components/maps/CoordinatePicker.vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import { getCatchLocation, saveCatchLocation } from '@/api/catchLocations'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import SearchSelect from '@/components/ui/SearchSelect.vue'
+import { getWaypoints } from '@/api/waypoints'
+import { getCatchLocation, saveCatchLocation, linkCatchWaypoint } from '@/api/catchLocations'
 import { lakeCoordinates } from '@/api/lakes'
 import { manualLocation } from '@/utils/geolocation'
 
@@ -25,8 +28,12 @@ const loading = ref(true)
 const loaded = ref(false)
 const busy = ref(false)
 const error = ref('')
+const confirmLocationRemoval = ref(false)
 const notice = ref('')
 const attempt = ref(0)
+const waypoints = ref([])
+const selectedWaypoint = ref('')
+const waypointOptions = computed(() => waypoints.value.filter(point => !point.linked_catch_id || point.linked_catch_id === Number(props.catchId)).map(point => ({ value: point.id, label: `${point.name} (${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)})` })))
 let saveController
 onBeforeUnmount(() => saveController?.abort())
 watch(
@@ -38,6 +45,7 @@ watch(
     loading.value = true
     loaded.value = busy.value = editing.value = false
     error.value = notice.value = ''
+    confirmLocationRemoval.value = false
     location.value = savedLocation.value = null
     try {
       const saved = await getCatchLocation(id, token, controller.signal)
@@ -53,11 +61,15 @@ watch(
   },
   { immediate: true },
 )
-function startEditing() {
+async function startEditing() {
+  selectedWaypoint.value = ''
+  try { waypoints.value = await getWaypoints(props.token) }
+  catch (failure) { error.value = `Couldn’t load saved waypoints: ${failure.message}` }
+
   location.value = savedLocation.value
   latitude.value = savedLocation.value?.latitude ?? ''
   longitude.value = savedLocation.value?.longitude ?? ''
-  error.value = notice.value = ''
+  notice.value = ''
   editing.value = true
 }
 function cancelEditing() {
@@ -75,6 +87,14 @@ function selectPoint(point) {
 function manualChange() {
   location.value = manualLocation(latitude.value, longitude.value)
 }
+function requestLocationRemoval() {
+  if (busy.value || !savedLocation.value) return
+  error.value = ''
+  confirmLocationRemoval.value = true
+}
+function cancelLocationRemoval() {
+  if (!busy.value) confirmLocationRemoval.value = false
+}
 async function save(remove = false) {
   if (!loaded.value || busy.value || (!remove && !location.value)) return
   const controller = new AbortController()
@@ -91,6 +111,7 @@ async function save(remove = false) {
     if (!controller.signal.aborted) {
       location.value = savedLocation.value = saved
       notice.value = saved ? 'Location saved.' : ''
+      if (remove) confirmLocationRemoval.value = false
       editing.value = false
     }
   } catch (failure) {
@@ -99,12 +120,35 @@ async function save(remove = false) {
     if (!controller.signal.aborted) busy.value = false
   }
 }
+async function linkSelectedWaypoint() {
+  if (!selectedWaypoint.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const replacing = savedLocation.value && savedLocation.value.waypoint_id !== Number(selectedWaypoint.value)
+    if (replacing && !window.confirm('This catch already has a GPS location. Replace it with the selected waypoint?')) return
+    let saved
+    try { saved = await linkCatchWaypoint(props.catchId, Number(selectedWaypoint.value), props.token, undefined, !!replacing) }
+    catch (failure) {
+      if (failure.status !== 409 || !failure.message.includes('already has a GPS location') || !window.confirm('This catch now has a GPS location. Replace it with the selected waypoint?')) throw failure
+      saved = await linkCatchWaypoint(props.catchId, Number(selectedWaypoint.value), props.token, undefined, true)
+    }
+    location.value = savedLocation.value = saved
+    editing.value = false
+    notice.value = 'Waypoint linked to catch.'
+  } catch (failure) { error.value = failure.message }
+  finally { busy.value = false }
+}
+
 </script>
 
 <template>
   <p v-if="loading" role="status">Loading location…</p>
   <template v-else-if="loaded">
     <form v-if="editing" @submit.prevent="save()">
+      <SearchSelect v-model="selectedWaypoint" label="Link a saved waypoint" :options="waypointOptions" placeholder="Search your unlinked waypoints" :disabled="busy" />
+      <AppButton variant="secondary" :disabled="busy || !selectedWaypoint" @click="linkSelectedWaypoint">Link waypoint</AppButton>
+      <p class="hint">Or choose coordinates below to save a catch location.</p>
       <CoordinatePicker
         :latitude="latitude"
         :longitude="longitude"
@@ -153,7 +197,7 @@ async function save(remove = false) {
         <AppButton variant="secondary" :disabled="busy" @click="startEditing"
           >Edit location</AppButton
         >
-        <AppButton variant="secondary" :disabled="busy" @click="save(true)">{{
+        <AppButton variant="secondary" :disabled="busy" @click="requestLocationRemoval">{{
           busy ? 'Removing…' : 'Remove location'
         }}</AppButton>
       </div>
@@ -163,7 +207,18 @@ async function save(remove = false) {
       <AppButton @click="startEditing">Add location</AppButton>
     </template>
   </template>
-  <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+  <ConfirmDialog
+    v-if="confirmLocationRemoval"
+    title="Remove catch location?"
+    message="Remove the GPS location from this catch? The saved waypoint will remain available."
+    confirm-label="Remove location"
+    busy-label="Removing…"
+    :busy="busy"
+    :error="error"
+    @confirm="save(true)"
+    @cancel="cancelLocationRemoval"
+  />
+  <p v-if="error && !confirmLocationRemoval" class="error-message" role="alert">{{ error }}</p>
   <AppButton v-if="!loading && !loaded" variant="secondary" @click="attempt++"
     >Reload location</AppButton
   >

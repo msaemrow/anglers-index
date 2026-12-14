@@ -9,21 +9,31 @@ const props = defineProps({
   focus: { type: Array, default: null },
   points: { type: Array, default: () => [] },
   waypoints: { type: Array, default: () => [] },
+  editableWaypoints: { type: Array, default: () => [] },
+  linkedCatches: { type: Array, default: () => [] },
+  preserveViewport: Boolean,
   label: { type: String, default: 'Fishing location map' },
   referenceLabel: { type: String, default: 'Approximate lake location' },
   showAccuracy: Boolean,
   large: Boolean,
   showPointDetails: Boolean,
 })
-const emit = defineEmits(['select', 'select-waypoints', 'edit-waypoint'])
+const emit = defineEmits(['select', 'select-waypoints', 'edit-waypoint', 'delete-waypoint'])
 const container = ref(null)
 const accessToken = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN?.trim()
 const hasPosition = computed(() => props.points.length > 0 || props.waypoints.length > 0 || !!props.reference || !!props.focus)
+const hasShownMap = ref(false)
+watch(hasPosition, (has) => { if (has) hasShownMap.value = true }, { immediate: true })
 const loading = ref(false)
 const error = ref('')
 const selectionError = ref('')
 const attempt = ref(0)
 let refresh
+let showLinkedPopup
+function openLinkedCatch(point) {
+  showLinkedPopup?.(point)
+}
+defineExpose({ openLinkedCatch })
 watch([() => props.points, () => props.waypoints, () => props.reference, () => props.focus], () => refresh?.())
 
 watch(
@@ -40,10 +50,20 @@ watch(
     let timeout
     let revision = 0
     let lastFocus = null
+    let framed = false
+    function dismissPopup(event) {
+      if (popup?.getElement()?.contains(event.target)) return
+      popupPinned = false
+      clearTimeout(popupTimer)
+      popup?.remove()
+    }
+    document.addEventListener('pointerdown', dismissPopup)
     onCleanup(() => {
       disposed = true
+      document.removeEventListener('pointerdown', dismissPopup)
       revision++
       refresh = null
+      showLinkedPopup = null
       clearTimeout(timeout)
       clearTimeout(popupTimer)
       observer?.disconnect()
@@ -98,8 +118,11 @@ watch(
         const focusKey = props.focus?.join(',') || null
         if (focusKey) {
           if (focusKey !== lastFocus) map.jumpTo({ center: props.focus, zoom: 12 })
-        } else if (bounds) map.fitBounds(bounds, { padding: 55, maxZoom: 15, duration: 0 })
-        else if (props.reference) map.jumpTo({ center: props.reference, zoom: 11 })
+          framed = true
+        } else if (!framed || !props.preserveViewport || lastFocus) {
+          if (bounds) { map.fitBounds(bounds, { padding: 55, maxZoom: 15, duration: 0 }); framed = true }
+          else if (props.reference) { map.jumpTo({ center: props.reference, zoom: 11 }); framed = true }
+        }
         lastFocus = focusKey
       }
       map.on('load', () => {
@@ -157,9 +180,17 @@ watch(
             'circle-stroke-width': 2,
           },
         })
-        map.addSource('waypoints', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+        map.addSource('waypoints', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterMaxZoom: 16, clusterRadius: 45 })
         map.addLayer({
-          id: 'saved-waypoints', type: 'circle', source: 'waypoints',
+          id: 'waypoint-clusters', type: 'circle', source: 'waypoints', filter: ['has', 'point_count'],
+          paint: { 'circle-color': '#1765aa', 'circle-radius': ['step', ['get', 'point_count'], 19, 10, 24, 50, 30], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 },
+        })
+        map.addLayer({
+          id: 'waypoint-cluster-count', type: 'symbol', source: 'waypoints', filter: ['has', 'point_count'],
+          layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 13 }, paint: { 'text-color': '#fff' },
+        })
+        map.addLayer({
+          id: 'saved-waypoints', type: 'circle', source: 'waypoints', filter: ['!', ['has', 'point_count']],
           paint: { 'circle-color': '#1765aa', 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 },
         })
         function waypointDetails(event, pinned = false) {
@@ -198,10 +229,19 @@ watch(
               notes.textContent = match.notes
               details.appendChild(notes)
             }
+            if (match.linked_catch_id) {
+              const fish = props.linkedCatches.find(item => item.id === match.linked_catch_id)
+              const catchDetails = document.createElement('div')
+              catchDetails.className = 'waypoint-popup-catch'
+              catchDetails.textContent = fish
+                ? ['Catch', fish.species_name, fish.date, fish.lure_label].filter(Boolean).join(' · ')
+                : `Linked to catch #${match.linked_catch_id}`
+              details.appendChild(catchDetails)
+            }
             const edit = document.createElement('button')
             edit.type = 'button'
             edit.className = 'waypoint-popup-edit'
-            edit.textContent = '✎'
+            edit.textContent = 'Edit'
             edit.setAttribute('aria-label', `Edit ${match.name}`)
             edit.title = `Edit ${match.name}`
             edit.addEventListener('click', () => {
@@ -209,7 +249,20 @@ watch(
               popup?.remove()
               emit('edit-waypoint', match)
             })
-            row.append(details, edit)
+            const remove = document.createElement('button')
+            remove.type = 'button'
+            remove.className = 'waypoint-popup-delete'
+            remove.textContent = 'Delete'
+            remove.setAttribute('aria-label', `Delete ${match.name}`)
+            remove.addEventListener('click', () => {
+              popupPinned = false
+              popup?.remove()
+              emit('delete-waypoint', match)
+            })
+            const actions = document.createElement('div')
+            actions.className = 'waypoint-popup-actions'
+            actions.append(edit, remove)
+            row.append(details, actions)
             content.appendChild(row)
           }
           const coordinates = document.createElement('div')
@@ -220,7 +273,7 @@ watch(
           content.addEventListener('mouseleave', () => {
             if (!popupPinned) popupTimer = setTimeout(() => popup?.remove(), 300)
           })
-          popup ||= new mapbox.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'location-popup' })
+          popup ||= new mapbox.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: 'none', className: 'location-popup' })
           popup.setLngLat([point.longitude, point.latitude]).setDOMContent(content).addTo(map)
           return matches
         }
@@ -232,36 +285,84 @@ watch(
           const matches = waypointDetails(event, true)
           if (matches) emit('select-waypoints', matches.map((point) => point.id))
         })
-        function showDetails(event) {
+        map.on('click', 'waypoint-clusters', (event) => {
+          const feature = event.features?.[0]
+          if (!feature) return
+          const version = revision
+          const source = map.getSource('waypoints')
+          source.getClusterLeaves(feature.properties.cluster_id, feature.properties.point_count, 0, (failure, leaves) => {
+            if (disposed || revision !== version) return
+            if (failure) {
+              selectionError.value = 'This waypoint group could not open. Try again or use the waypoint list below.'
+              return
+            }
+            const points = leaves.map(leaf => props.waypoints.find(point => point.id === Number(leaf.properties.waypoint_id))).filter(Boolean)
+            emit('select-waypoints', points.map(point => point.id))
+            if (points.length && points.every(point => point.latitude === points[0].latitude && point.longitude === points[0].longitude)) {
+              waypointDetails({ features: [{ properties: { waypoint_id: points[0].id } }] }, true)
+            } else {
+              source.getClusterExpansionZoom(feature.properties.cluster_id, (zoomFailure, zoom) => {
+                if (!zoomFailure && !disposed && revision === version) map.easeTo({ center: feature.geometry.coordinates, zoom: Math.min(zoom, 19) })
+              })
+            }
+          })
+        })
+        function showDetails(event, pinned = false, linkedPoint = null) {
           if (!props.showPointDetails) return
           clearTimeout(popupTimer)
-          popupPinned = false
-          const id = Number(event.features?.[0]?.properties.catch_id)
-          const point = props.points.find((fish) => fish.id === id)
+          popupPinned = pinned
+          const id = Number(event?.features?.[0]?.properties.catch_id)
+          const point = linkedPoint || props.points.find((fish) => fish.id === id)
           if (!point) return
           const matches = catchesAtPoint(props.points, [point.longitude, point.latitude])
           const content = document.createElement('div')
           content.className = 'catch-popup'
           const title = document.createElement('strong')
-          title.textContent = matches.length > 1 ? `${matches.length} catches at this location` : point.species_name || 'Catch location'
+          title.textContent = point.species_name || 'Catch location'
           content.appendChild(title)
-          if (matches.length === 1) {
+          {
             const details = document.createElement('div')
             details.textContent = [point.date, point.lure_label].filter(Boolean).join(' · ')
             content.appendChild(details)
           }
+          if (point.waypoint_name) {
+            const waypointName = document.createElement('div')
+            waypointName.textContent = `Waypoint: ${point.waypoint_name}`
+            content.appendChild(waypointName)
+          }
+          if (matches.length > 1) {
+            const group = document.createElement('div')
+            group.textContent = `${matches.length} catches at this location`
+            content.appendChild(group)
+          }
           const hint = document.createElement('div')
           hint.textContent = 'Select to see catch details below'
           content.appendChild(hint)
-          popup ||= new mapbox.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'location-popup' })
+          const linked = props.editableWaypoints.find(item => item.id === point.waypoint_id)
+          if (linked) {
+            const actions = document.createElement('div')
+            actions.className = 'catch-popup-actions'
+            for (const [label, action] of [['Edit', 'edit-waypoint'], ['Delete', 'delete-waypoint']]) {
+              const button = document.createElement('button')
+              button.type = 'button'
+              button.className = action === 'edit-waypoint' ? 'waypoint-popup-edit' : 'waypoint-popup-delete'
+              button.textContent = label
+              button.setAttribute('aria-label', `${label} ${linked.name}`)
+              button.addEventListener('click', () => { popupPinned = false; popup?.remove(); emit(action, linked) })
+              actions.appendChild(button)
+            }
+            content.appendChild(actions)
+          }
+          popup ||= new mapbox.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: 'none', className: 'location-popup' })
           popup.setLngLat([point.longitude, point.latitude]).setDOMContent(content).addTo(map)
         }
+        showLinkedPopup = (point) => showDetails(null, true, point)
         map.on('mouseenter', 'catch-points', showDetails)
-        map.on('mouseleave', 'catch-points', () => popup?.remove())
+        map.on('mouseleave', 'catch-points', () => { if (!popupPinned) popup?.remove() })
         map.on('click', 'catch-points', (event) => {
-          showDetails(event)
+          showDetails(event, true)
           // Rendered tile geometry can be quantized; select by stable ID first.
-          const id = Number(event.features?.[0]?.properties.catch_id)
+          const id = Number(event?.features?.[0]?.properties.catch_id)
           const point = props.points.find((fish) => fish.id === id)
           if (point)
             emit(
@@ -298,7 +399,7 @@ watch(
               map.easeTo({ center: feature.geometry.coordinates, zoom: Math.min(zoom, 19) })
           })
         })
-        for (const layer of ['clusters', 'catch-points', 'saved-waypoints']) {
+        for (const layer of ['clusters', 'catch-points', 'waypoint-clusters', 'saved-waypoints']) {
           map.on('mouseenter', layer, () => {
             map.getCanvas().style.cursor = 'pointer'
           })
@@ -337,7 +438,7 @@ watch(
 
 <template>
   <div class="map-frame" :class="{ 'map-frame--large': large }">
-    <div v-if="!hasPosition || !accessToken" class="map-message" role="status">
+    <div v-if="(!hasPosition && !hasShownMap) || !accessToken" class="map-message" role="status">
       <MapPin :size="36" aria-hidden="true" />
       <h3>{{ !hasPosition ? 'No saved coordinates found' : 'Map unavailable' }}</h3>
       <p v-if="hasPosition">
@@ -380,6 +481,7 @@ watch(
   font: 13px/1.45 system-ui, sans-serif;
 }
 .map-frame :deep(.catch-popup) { padding: 12px 14px; color: #17324d; font: 13px/1.5 system-ui, sans-serif; }
+.map-frame :deep(.catch-popup-actions) { display: flex; gap: 8px; margin-top: 10px; }
 .map-frame :deep(.waypoint-popup-header) {
   display: flex;
   align-items: center;
@@ -405,21 +507,29 @@ watch(
 }
 .map-frame :deep(.waypoint-popup-title) { font-size: 16px; line-height: 1.3; }
 .map-frame :deep(.waypoint-popup-notes) { margin-top: 5px; color: #536b7b; white-space: pre-wrap; }
+.map-frame :deep(.waypoint-popup-catch) { margin-top: 6px; color: #536b7b; font-size: 12px; }
 .map-frame :deep(.waypoint-popup-coordinates) { padding-top: 10px; color: #647b8a; font-size: 11px; font-variant-numeric: tabular-nums; }
 .map-frame :deep(.waypoint-popup-edit),
+.map-frame :deep(.waypoint-popup-delete),
 .map-frame :deep(.waypoint-popup-close) {
   flex: none;
   border: 0;
   color: #075ca8;
   cursor: pointer;
 }
-.map-frame :deep(.waypoint-popup-edit) {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+.map-frame :deep(.waypoint-popup-row > div:first-child) { min-width: 0; flex: 1; }
+.map-frame :deep(.waypoint-popup-actions) { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.map-frame :deep(.waypoint-popup-edit),
+.map-frame :deep(.waypoint-popup-delete) {
+  min-width: 58px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
   background: #eaf3f8;
-  font-size: 21px;
+  font-size: 12px;
+  font-weight: 600;
 }
+.map-frame :deep(.waypoint-popup-delete) { color: #a52727; background: #fff0ef; }
 .map-frame :deep(.waypoint-popup-close) {
   width: 30px;
   height: 30px;

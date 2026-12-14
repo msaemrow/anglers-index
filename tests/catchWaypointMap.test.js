@@ -33,6 +33,7 @@ test('shared waypoint filters update map points and export criteria without refe
   let calls = 0
   const component = new Function(
     'computed',
+    'nextTick',
     'ref',
     'watch',
     'getLakeCatchLocations',
@@ -43,11 +44,13 @@ test('shared waypoint filters update map points and export criteria without refe
     'LocationMap',
     'AppButton',
     'AppSelect',
+    'SearchSelect',
     'DataCardList',
     'CollapsibleFilters',
     source,
   )(
     computed,
+    nextTick,
     ref,
     watch,
     async (id) => {
@@ -64,6 +67,7 @@ test('shared waypoint filters update map points and export criteria without refe
     {},
     {},
     {},
+    {},
   )
   let state
   const setup = component.setup
@@ -73,12 +77,19 @@ test('shared waypoint filters update map points and export criteria without refe
   }
   component.render = () => null
   const app = renderer.createApp(component, { token: 'session', username: 'angler', waypoints: [
-    { id: 1, name: 'Reef', notes: 'Deep water' },
+    { id: 1, name: 'Reef', notes: 'Deep water', linked_catch_id: 1 },
     { id: 2, name: 'Ramp', notes: 'North' },
   ] })
   app.mount({})
   t.after(() => app.unmount())
   await new Promise((resolve) => setImmediate(resolve))
+  let opened
+  state.locationMap.value = { openLinkedCatch: point => { opened = point } }
+  await state.applyLinkedCatch({ id: 5, lake_id: 2, species_id: 3, species: { name: 'Bass' }, date: '2026-11-01' }, { latitude: 42, longitude: -93, waypoint_id: 12 }, 'Reef')
+  assert.equal(state.catches.value.at(-1).waypoint_id, 12)
+  assert.equal(opened.species_name, 'Bass')
+  assert.equal(opened.waypoint_name, 'Reef')
+  state.catches.value = catches
   state.select([2])
   state.species.value = '3'
   state.lakeId.value = '2'
@@ -96,6 +107,8 @@ test('shared waypoint filters update map points and export criteria without refe
   })
   assert.equal(state.selected.value, null)
   assert.equal(calls, 1)
+  assert.deepEqual(state.mapWaypoints.value.map(point => point.id), [2])
+  assert.equal(state.shownWaypoints.value.length, 2)
   assert.deepEqual(state.lakeFocus.value, [-95, 47])
   state.lakeId.value = '5'
   await nextTick()

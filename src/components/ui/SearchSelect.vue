@@ -31,7 +31,7 @@ const filtered = computed(() => {
 watch(
   selected,
   (value) => {
-    if (value || !open.value) text.value = value?.label ?? ''
+    if (!open.value) text.value = value?.label ?? ''
   },
   { immediate: true },
 )

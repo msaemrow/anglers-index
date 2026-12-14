@@ -15,3 +15,12 @@ test('creates, updates and deletes saved waypoints using the signed-in session',
   assert.equal(calls[0].headers.Authorization, 'Bearer session')
   assert.equal(JSON.parse(calls[1].body).id, undefined)
 })
+
+test('linked waypoint deletion requires an explicit confirmation flag', async (t) => {
+  const { deleteWaypoint } = await import('../src/api/waypoints.js')
+  const urls = []
+  mockApi(t, async (url) => { urls.push(url); return Response.json({ message: 'Deleted' }) })
+  await deleteWaypoint(4, 'session')
+  await deleteWaypoint(4, 'session', undefined, true)
+  assert.deepEqual(urls, ['/api/waypoints/4', '/api/waypoints/4?confirm=true'])
+})

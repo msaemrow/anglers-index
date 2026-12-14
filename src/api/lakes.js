@@ -7,6 +7,13 @@ export async function getLakes(token, signal) {
   return data
 }
 
+export async function getLakeUsage(token, signal) {
+  const data = await request('/lakes/usage', { token, signal })
+  if (!Array.isArray(data) || data.some((item) => !item?.lake_id || !Number.isSafeInteger(item.catch_count) || item.catch_count < 0 || (item.last_caught !== null && !Number.isFinite(item.last_caught))))
+    throw new ApiError('The API returned unexpected lake catch history.', 200)
+  return data
+}
+
 export async function getLake(id, token, signal) {
   const data = await request(`/lakes/${encodeURIComponent(id)}`, { token, signal })
   if (!data.id || String(data.id) !== String(id))

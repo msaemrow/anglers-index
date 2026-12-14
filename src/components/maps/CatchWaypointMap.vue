@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import CollapsibleFilters from '@/components/ui/CollapsibleFilters.vue'
 import { getLakeCatchLocations } from '@/api/catchLocations'
 import { lakeCoordinates, getLakes } from '@/api/lakes'
@@ -7,6 +7,7 @@ import { filterMapCatches } from '@/utils/catchMap'
 import LocationMap from './LocationMap.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import SearchSelect from '@/components/ui/SearchSelect.vue'
 import DataCardList from '@/components/ui/DataCardList.vue'
 
 const props = defineProps({
@@ -14,8 +15,9 @@ const props = defineProps({
   token: { type: String, required: true },
   username: { type: String, required: true },
   waypoints: { type: Array, default: () => [] },
+  waypointRevision: { type: Number, default: 0 },
 })
-const emit = defineEmits(['edit-waypoint'])
+const emit = defineEmits(['edit-waypoint', 'delete-waypoint'])
 const catches = ref([])
 const lakes = ref([])
 const lakeId = ref('')
@@ -30,10 +32,15 @@ const waypointSearch = ref('')
 const activeFilterCount = computed(
   () => [lakeId.value, species.value, from.value, to.value, pointType.value !== 'all', waypointSearch.value.trim()].filter(Boolean).length,
 )
+const locationMap = ref(null)
 const selected = ref(null)
 const selectedWaypoints = ref([])
 const shown = ref(10)
 const reference = computed(() => (props.lake ? lakeCoordinates(props.lake) : null))
+const lakeOptions = computed(() => [
+  { value: '', label: 'All lakes' },
+  ...lakes.value.map(item => ({ value: item.id, label: [item.name, item.county, item.state].filter(Boolean).join(' · ') })),
+])
 const selectedLake = computed(() => lakes.value.find((item) => String(item.id) === String(lakeId.value)))
 const lakeFocus = computed(() => selectedLake.value ? lakeCoordinates(selectedLake.value) : null)
 const invalidRange = computed(() => !!from.value && !!to.value && from.value > to.value)
@@ -63,6 +70,10 @@ const shownWaypoints = computed(() => {
   if (pointType.value === 'catches') return []
   const query = waypointSearch.value.trim().toLocaleLowerCase()
   return props.waypoints.filter((point) => !query || `${point.name} ${point.notes}`.toLocaleLowerCase().includes(query))
+})
+const mapWaypoints = computed(() => {
+  const displayedCatches = new Set(shownCatches.value.map(fish => fish.id))
+  return shownWaypoints.value.filter(point => !point.linked_catch_id || !displayedCatches.has(point.linked_catch_id))
 })
 const details = computed(() => {
   const ids = selected.value === null ? null : new Set(selected.value)
@@ -104,6 +115,24 @@ function select(ids) {
   selected.value = ids
   shown.value = 10
 }
+async function applyLinkedCatch(fish, location, waypointName) {
+  const mapped = {
+    id: fish.id, latitude: location.latitude, longitude: location.longitude,
+    waypoint_id: location.waypoint_id, waypoint_name: waypointName,
+    lake_id: fish.lake_id, species_id: fish.species_id,
+    species_name: fish.species?.name || 'Unknown species',
+    date: fish.date, time: fish.time, length: fish.length, weight: fish.weight,
+    lure_label: [fish.lure?.brand, fish.lure?.name, fish.lure?.color, fish.lure?.size].filter(Boolean).join(' · '),
+  }
+  const index = catches.value.findIndex(item => item.id === fish.id)
+  if (index === -1) catches.value = [...catches.value, mapped]
+  else catches.value = catches.value.map(item => item.id === fish.id ? mapped : item)
+  await nextTick()
+  await nextTick()
+  locationMap.value?.openLinkedCatch(mapped)
+}
+defineExpose({ applyLinkedCatch })
+
 function resetFilters() {
   species.value = lakeId.value = from.value = to.value = ''
   pointType.value = 'all'
@@ -112,7 +141,7 @@ function resetFilters() {
   shown.value = 10
 }
 watch(
-  [() => props.lake?.id, () => props.token, attempt],
+  [() => props.lake?.id, () => props.token, () => props.waypointRevision, attempt],
   async ([id, token], _, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
@@ -157,14 +186,7 @@ watch(
         <option value="all">All points</option><option value="catches">Catch locations</option><option value="waypoints">Saved waypoints</option>
       </AppSelect></label>
       <label v-if="!lake">Search saved waypoints<input v-model="waypointSearch" type="search" placeholder="Name or notes" /></label>
-      <label v-if="!lake"
-        >Lake<AppSelect v-model="lakeId">
-          <option value="">All lakes</option>
-          <option v-for="item in lakes" :key="item.id" :value="item.id">
-            {{ [item.name, item.county, item.state].filter(Boolean).join(' · ') }}
-          </option>
-        </AppSelect></label
-      >
+      <SearchSelect v-if="!lake" v-model="lakeId" class="lake-filter" label="Lake" :options="lakeOptions" placeholder="All lakes" />
       <label
         >Species<AppSelect v-model="species"
           ><option value="">All species</option>
@@ -185,23 +207,28 @@ watch(
     This lake has no saved coordinates, so the map can’t center on it.
   </p>
   <LocationMap
+    ref="locationMap"
     :large="!lake"
     :show-point-details="!lake"
     :reference="reference"
     :focus="lakeFocus"
     :points="shownCatches"
-    :waypoints="shownWaypoints"
+    :waypoints="mapWaypoints"
+    :editable-waypoints="waypoints"
+    :linked-catches="catches"
+    :preserve-viewport="!lake"
     :label="lake ? `${lake.name} map with your private catch locations` : `Your private waypoints`"
     :reference-label="lake ? `${lake.name} approximate lake location` : ``"
     @select="select"
     @select-waypoints="selectedWaypoints = $event"
     @edit-waypoint="emit('edit-waypoint', $event)"
+    @delete-waypoint="emit('delete-waypoint', $event)"
   />
   <p v-if="!lake" class="hint">
     <span class="legend-catch">●</span> Catch locations · <span class="legend-waypoint">●</span> Saved waypoints.
     Lake, species, and date filters apply only to catches; search applies only to saved waypoints.
     Hover over a catch point to preview it, or select it to see details below. On mobile, tap a point.
-    Numbered points group nearby catches; select one to zoom in.
+    Numbered points group nearby locations; select one to zoom in.
   </p>
   <section v-if="selectedWaypoints.length" aria-label="Selected saved waypoints" class="map-details">
     <h3>Saved waypoints at this location</h3>
@@ -299,6 +326,10 @@ watch(
   margin-left: 0;
   margin-right: auto;
 }
+.lake-filter {
+  flex: 1 1 250px;
+  max-width: 400px;
+}
 .filters label {
   display: grid;
   gap: 5px;
@@ -335,7 +366,11 @@ watch(
   text-decoration: underline;
 }
 @media (max-width: 650px) {
-  .filters label {
+  .lake-filter {
+  flex: 1 1 250px;
+  max-width: 400px;
+}
+.filters label {
     flex: 1 1 100%;
     min-width: 0;
   }
